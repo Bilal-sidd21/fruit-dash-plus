@@ -1,6 +1,8 @@
 // server/server.js
 const express = require('express');
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const jwt = require('jsonwebtoken');
@@ -9,12 +11,29 @@ const pool = require('./config/db');
 
 const app = express();
 const server = http.createServer(app);
+
+const allowedOrigins = [
+  'http://localhost:5173',
+  'https://fruit-dash-plus-production.up.railway.app',
+  process.env.CLIENT_URL,
+].filter(Boolean);
+
 const io = new Server(server, {
-  cors: { origin: 'http://localhost:5173', methods: ['GET', 'POST', 'PATCH'] },
+  cors: {
+    origin: allowedOrigins,
+    methods: ['GET', 'POST', 'PATCH'],
+  },
 });
 
-app.use(cors({ origin: 'http://localhost:5173' }));
+app.use(
+  cors({
+    origin: allowedOrigins,
+    credentials: true,
+  })
+);
 app.use(express.json());
+
+const jwtSecret = process.env.JWT_SECRET || 'fruit_dash_fallback_secret_2026';
 
 // Helper: Map PostgreSQL snake_case row to Frontend camelCase
 const mapFruitRow = (r) => ({
@@ -50,7 +69,11 @@ const mapFruitRow = (r) => ({
 app.get('/api/health', async (req, res) => {
   try {
     const dbTime = await pool.query('SELECT NOW()');
-    res.json({ status: 'OK', database: 'Supabase PostgreSQL', dbTime: dbTime.rows[0].now });
+    res.json({
+      status: 'OK',
+      database: 'Supabase PostgreSQL',
+      dbTime: dbTime.rows[0].now,
+    });
   } catch (err) {
     res.status(500).json({ status: 'ERROR', error: err.message });
   }
@@ -65,7 +88,7 @@ app.post('/api/auth/login', async (req, res) => {
     if (!user || user.password_hash !== password) {
       return res.status(401).json({ success: false, message: 'Invalid email or password.' });
     }
-    const token = jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' });
+    const token = jwt.sign({ id: user.id, role: user.role }, jwtSecret, { expiresIn: '7d' });
     res.json({
       success: true,
       token,
@@ -95,7 +118,18 @@ app.post('/api/auth/register', async (req, res) => {
     const result = await pool.query(
       `INSERT INTO users (full_name, email, password_hash, phone, role, account_status, city, address, shop_details, rider_details)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [fullName, email, password, phone, role, accountStatus, city || 'Multan, PK', address || '', shopDetails || null, riderDetails || null]
+      [
+        fullName,
+        email,
+        password,
+        phone,
+        role,
+        accountStatus,
+        city || 'Multan, PK',
+        address || '',
+        shopDetails || null,
+        riderDetails || null,
+      ]
     );
     const u = result.rows[0];
     res.status(201).json({
@@ -171,11 +205,26 @@ app.post('/api/fruits', async (req, res) => {
       `INSERT INTO fruits (name, subtitle, batch_code, farm_origin, grade_badge, category, price_per_kg, stock_kg, brix_sweetness, ripeness_stage, usda_id, energy_kcal, natural_fructose_g, dietary_fiber_g, vitamin_c_mg, vitamin_c_dv_percent, glycemic_index, gi_status, clinical_verdict, image)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
       [
-        f.name, f.subtitle, f.batchCode, f.farmOrigin, f.gradeBadge, f.category,
-        f.pricePerKg, f.stockKg, f.brixSweetness, f.ripenessStage || 'Optimal Sweetness',
-        f.usdaId, f.energyKcal || 55, f.naturalFructoseG || 11, f.dietaryFiberG || 2,
-        f.vitaminCMg || 40, f.vitaminCDvPercent || 65, f.glycemicIndex || 45,
-        f.giStatus || 'Low GI', f.clinicalVerdict || 'Lab verified Multan batch.', f.image,
+        f.name,
+        f.subtitle,
+        f.batchCode,
+        f.farmOrigin,
+        f.gradeBadge,
+        f.category,
+        f.pricePerKg,
+        f.stockKg,
+        f.brixSweetness,
+        f.ripenessStage || 'Optimal Sweetness',
+        f.usdaId,
+        f.energyKcal || 55,
+        f.naturalFructoseG || 11,
+        f.dietaryFiberG || 2,
+        f.vitaminCMg || 40,
+        f.vitaminCDvPercent || 65,
+        f.glycemicIndex || 45,
+        f.giStatus || 'Low GI',
+        f.clinicalVerdict || 'Lab verified Multan batch.',
+        f.image,
       ]
     );
     const created = mapFruitRow(result.rows[0]);
@@ -218,9 +267,16 @@ app.post('/api/orders', async (req, res) => {
       `INSERT INTO orders (order_code, customer_name, delivery_address, delivery_slot, items, matrix, total_pkr, payment, status_step, otp)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
       [
-        o.orderCode, o.customerName, o.deliveryAddress, o.deliverySlot,
-        JSON.stringify(o.items), JSON.stringify(o.matrix), o.totalPkr,
-        JSON.stringify(o.payment), o.statusStep || 2, o.otp || '4829',
+        o.orderCode,
+        o.customerName,
+        o.deliveryAddress,
+        o.deliverySlot,
+        JSON.stringify(o.items),
+        JSON.stringify(o.matrix),
+        o.totalPkr,
+        JSON.stringify(o.payment),
+        o.statusStep || 2,
+        o.otp || '4829',
       ]
     );
     io.emit('new_order_placed', result.rows[0]);
@@ -244,7 +300,16 @@ app.patch('/api/orders/:orderCode/step', async (req, res) => {
   }
 });
 
+// 7. Serve React Frontend (client/dist) on Production
+const clientDistPath = path.join(__dirname, '../client/dist');
+if (fs.existsSync(clientDistPath)) {
+  app.use(express.static(clientDistPath));
+  app.get('/{*splat}', (req, res) => {
+    res.sendFile(path.join(clientDistPath, 'index.html'));
+  });
+}
+
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
-  console.log(`Fruit Dash+ Backend & Socket.io running on http://localhost:${PORT}`);
+  console.log(`Fruit Dash+ Backend & Socket.io running on port ${PORT}`);
 });
