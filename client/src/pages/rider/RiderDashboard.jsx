@@ -21,7 +21,6 @@ const FALLBACK_ORDER = {
   totalPkr: 1075,
   payment: { method: 'JazzCash Mobile Account', status: 'Paid & Verified' },
   statusStep: 2,
-  otp: '4829',
 };
 
 const normalizeOrder = (raw) => {
@@ -33,7 +32,6 @@ const normalizeOrder = (raw) => {
     totalPkr: Number(raw.total_pkr ?? raw.totalPkr ?? 0),
     payment: raw.payment || FALLBACK_ORDER.payment,
     statusStep: Number(raw.status_step ?? raw.statusStep ?? 2),
-    otp: String(raw.otp || '4829'),
   };
 };
 
@@ -60,12 +58,10 @@ export default function RiderDashboard() {
         const res = await api.get('/orders');
         if (!isMounted || !Array.isArray(res.data) || res.data.length === 0) return;
 
-        // Pick latest undelivered order, or fallback to the most recent order
         const pendingOrder = res.data.find((o) => Number(o.status_step) < 3) || res.data[0];
         const normalized = normalizeOrder(pendingOrder);
         if (normalized) {
           setActiveOrder(normalized);
-          localStorage.setItem('fd_active_order', JSON.stringify(normalized));
         }
       } catch (err) {
         console.error('Failed to fetch orders for rider:', err.message);
@@ -80,7 +76,6 @@ export default function RiderDashboard() {
         setActiveOrder(normalized);
         setOtpInput('');
         setOtpError('');
-        localStorage.setItem('fd_active_order', JSON.stringify(normalized));
       }
     };
 
@@ -104,27 +99,25 @@ export default function RiderDashboard() {
 
   const handleCompleteDelivery = async (e) => {
     e.preventDefault();
-    if (otpInput.trim() !== String(activeOrder.otp).trim()) {
-      setOtpError('Invalid OTP! Ask customer for the 4-digit doorstep OTP shown on their tracking screen.');
-      return;
-    }
-
     setOtpError('');
     setVerifying(true);
 
     try {
-      const res = await api.patch(
-        `/orders/${encodeURIComponent(activeOrder.orderCode)}/step`,
-        { statusStep: 3 }
+      const res = await api.post(
+        `/orders/${encodeURIComponent(activeOrder.orderCode)}/verify-otp`,
+        { otp: otpInput.trim() }
       );
-      const updated = normalizeOrder(res.data) || { ...activeOrder, statusStep: 3 };
+      const updated = normalizeOrder(res.data?.order || res.data) || {
+        ...activeOrder,
+        statusStep: 3,
+      };
       setActiveOrder(updated);
-      localStorage.setItem('fd_active_order', JSON.stringify(updated));
+      setOtpInput('');
     } catch (err) {
-      console.error('Failed to update delivery status in Supabase:', err.message);
-      const fallbackUpdated = { ...activeOrder, statusStep: 3 };
-      setActiveOrder(fallbackUpdated);
-      localStorage.setItem('fd_active_order', JSON.stringify(fallbackUpdated));
+      setOtpError(
+        err.response?.data?.message ||
+          'Invalid OTP! Ask customer for the 4-digit doorstep OTP shown on their tracking screen.'
+      );
     } finally {
       setVerifying(false);
     }

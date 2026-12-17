@@ -1,7 +1,16 @@
 // client/src/pages/customer/CustomerHome.jsx
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Sparkles, Plus, Clock, ShieldCheck, ArrowRight } from 'lucide-react';
+import {
+  Search,
+  Sparkles,
+  Plus,
+  Clock,
+  ShieldCheck,
+  ArrowRight,
+  Store,
+  Check,
+} from 'lucide-react';
 import { INITIAL_FRUITS } from '../../data/mockData';
 import { useCart } from '../../context/CartContext';
 
@@ -13,21 +22,60 @@ const FILTERS = [
   'Citrus & Berries',
 ];
 
+const getVendorKey = (fruit) =>
+  String(fruit.vendorShopId || fruit.vendorName || fruit.farmOrigin || 'default-vendor');
+
 export default function CustomerHome() {
   const navigate = useNavigate();
-  const { addToCart } = useCart();
+  const { addToCart, selectedVendors, setSelectedVendors } = useCart();
 
   const [search, setSearch] = useState('');
   const [selectedFilter, setSelectedFilter] = useState('All Harvest');
+  const [browsingVendorId, setBrowsingVendorId] = useState(null);
   const [addedId, setAddedId] = useState(null);
 
+  const vendors = useMemo(() => {
+    const map = new Map();
+    INITIAL_FRUITS.forEach((f) => {
+      const id = getVendorKey(f);
+      if (!map.has(id)) {
+        map.set(id, {
+          id,
+          name: f.vendorName || f.farmOrigin || 'Multan Orchard',
+          origin: f.farmOrigin || 'Multan Hub',
+          count: 0,
+        });
+      }
+      map.get(id).count += 1;
+    });
+    return Array.from(map.values());
+  }, []);
+
+  const toggleVendor = (vendorId) => {
+    setSelectedVendors((prev) =>
+      prev.includes(vendorId) ? prev.filter((id) => id !== vendorId) : [...prev, vendorId]
+    );
+  };
+
+  const handleBrowseStore = (vendorId) => {
+    setBrowsingVendorId(vendorId);
+    setSelectedVendors((prev) => (prev.includes(vendorId) ? prev : [...prev, vendorId]));
+  };
+
+  const activeStore = vendors.find((v) => v.id === browsingVendorId) || null;
+
   const filteredFruits = INITIAL_FRUITS.filter((f) => {
+    const vid = getVendorKey(f);
     const matchesSearch =
       f.name.toLowerCase().includes(search.toLowerCase()) ||
       f.farmOrigin.toLowerCase().includes(search.toLowerCase());
     const matchesCat =
       selectedFilter === 'All Harvest' || f.category === selectedFilter;
-    return matchesSearch && matchesCat;
+    const matchesStore = browsingVendorId ? vid === browsingVendorId : true;
+    const matchesSelectedVendors =
+      browsingVendorId || selectedVendors.length === 0 ? true : selectedVendors.includes(vid);
+
+    return matchesSearch && matchesCat && matchesStore && matchesSelectedVendors;
   });
 
   const handleQuickAdd = (e, fruit) => {
@@ -61,7 +109,7 @@ export default function CustomerHome() {
             Multan Orchard Direct Harvest
           </h1>
           <p className="text-xs text-emerald-100 mt-1">
-            USDA Lab-verified Brix sweetness & Glycemic Index on every batch.
+            USDA Lab-verified Brix sweetness &amp; Glycemic Index on every batch.
           </p>
         </div>
         <button
@@ -73,6 +121,91 @@ export default function CustomerHome() {
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {/* Vendor Select / Deselect & Store Browser */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+            <Store className="w-4 h-4 text-[#065F46]" />
+            Select Vendors ({selectedVendors.length === 0 ? 'All' : selectedVendors.length})
+          </span>
+          {selectedVendors.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedVendors([]);
+                setBrowsingVendorId(null);
+              }}
+              className="text-[11px] font-bold text-[#065F46] hover:underline cursor-pointer"
+            >
+              Show All Vendors
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {vendors.map((v) => {
+            const active = selectedVendors.includes(v.id);
+            return (
+              <div
+                key={v.id}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition ${
+                  active
+                    ? 'border-[#065F46] bg-emerald-50 text-[#065F46]'
+                    : 'border-slate-200 bg-slate-50 text-slate-700'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleVendor(v.id)}
+                  className="flex items-center gap-1.5 font-bold cursor-pointer"
+                >
+                  <span
+                    className={`w-4 h-4 rounded flex items-center justify-center border ${
+                      active
+                        ? 'bg-[#065F46] border-[#065F46] text-white'
+                        : 'bg-white border-slate-300'
+                    }`}
+                  >
+                    {active && <Check className="w-3 h-3" />}
+                  </span>
+                  <span>{v.name}</span>
+                  <span className="text-[10px] opacity-70">({v.count})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBrowseStore(v.id)}
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#065F46] text-white hover:bg-[#047857] cursor-pointer"
+                >
+                  Browse Store
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Active Storefront Banner */}
+      {activeStore && (
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[10px] font-bold uppercase text-[#065F46]">
+              Vendor Storefront
+            </div>
+            <h3 className="text-sm font-extrabold text-slate-900">{activeStore.name}</h3>
+            <p className="text-[11px] text-slate-600">
+              {activeStore.origin} • {filteredFruits.length} verified batches
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBrowsingVendorId(null)}
+            className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+          >
+            ← Back to Selected Vendors
+          </button>
+        </div>
+      )}
 
       {/* Biometric Filter Pills */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -97,7 +230,9 @@ export default function CustomerHome() {
       {/* Today's Harvest Section */}
       <div>
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-base font-extrabold text-slate-900">Today&apos;s Harvest</h2>
+          <h2 className="text-base font-extrabold text-slate-900">
+            {activeStore ? `${activeStore.name} Harvest` : "Today's Harvest"}
+          </h2>
           <span className="text-xs font-semibold text-[#065F46]">
             {filteredFruits.length} Verified Batches
           </span>
@@ -128,7 +263,9 @@ export default function CustomerHome() {
                 <div className="p-4">
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                     <Clock className="w-3 h-3 text-[#C2410C]" />
-                    <span>Harvested {fruit.harvestedHoursAgo}h ago • {fruit.farmOrigin}</span>
+                    <span>
+                      Harvested {fruit.harvestedHoursAgo}h ago • {fruit.farmOrigin}
+                    </span>
                   </div>
 
                   <h3 className="text-base font-extrabold text-slate-900 mt-1">{fruit.name}</h3>

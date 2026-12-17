@@ -3,6 +3,7 @@ const express = require('express');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const jwt = require('jsonwebtoken');
@@ -202,9 +203,11 @@ app.post('/api/fruits', async (req, res) => {
   const f = req.body;
   try {
     const result = await pool.query(
-      `INSERT INTO fruits (name, subtitle, batch_code, farm_origin, grade_badge, category, price_per_kg, stock_kg, brix_sweetness, ripeness_stage, usda_id, energy_kcal, natural_fructose_g, dietary_fiber_g, vitamin_c_mg, vitamin_c_dv_percent, glycemic_index, gi_status, clinical_verdict, image)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
+      `INSERT INTO fruits (vendor_shop_id, vendor_name, name, subtitle, batch_code, farm_origin, grade_badge, category, price_per_kg, stock_kg, brix_sweetness, ripeness_stage, usda_id, energy_kcal, natural_fructose_g, dietary_fiber_g, vitamin_c_mg, vitamin_c_dv_percent, glycemic_index, gi_status, clinical_verdict, image)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
       [
+        f.vendorShopId || null,
+        f.vendorName || null,
         f.name,
         f.subtitle,
         f.batchCode,
@@ -250,7 +253,7 @@ app.patch('/api/fruits/:id/stock', async (req, res) => {
   }
 });
 
-// 6. Orders & Live 6°C Cold-Chain Tracking
+// 6. Orders & Live 6°C Cold-Chain Tracking + Delivery OTP
 app.get('/api/orders', async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM orders ORDER BY id DESC');
@@ -262,6 +265,7 @@ app.get('/api/orders', async (req, res) => {
 
 app.post('/api/orders', async (req, res) => {
   const o = req.body;
+  const generatedOtp = String(crypto.randomInt(1000, 9999));
   try {
     const result = await pool.query(
       `INSERT INTO orders (order_code, customer_name, delivery_address, delivery_slot, items, matrix, total_pkr, payment, status_step, otp)
@@ -276,7 +280,7 @@ app.post('/api/orders', async (req, res) => {
         o.totalPkr,
         JSON.stringify(o.payment),
         o.statusStep || 2,
-        o.otp || '4829',
+        generatedOtp,
       ]
     );
     io.emit('new_order_placed', result.rows[0]);
@@ -297,6 +301,34 @@ app.patch('/api/orders/:orderCode/step', async (req, res) => {
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/orders/:orderCode/verify-otp', async (req, res) => {
+  const { otp } = req.body;
+  const rawCode = decodeURIComponent(req.params.orderCode || '').trim();
+  const cleanCode = rawCode.replace(/^#/, '');
+
+  try {
+    const existing = await pool.query(
+      'SELECT * FROM orders WHERE order_code = $1 OR order_code = $2',
+      [rawCode, cleanCode]
+    );
+    const order = existing.rows[0];
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found.' });
+    }
+    if (String(order.otp || '').trim() !== String(otp || '').trim()) {
+      return res.status(400).json({ success: false, message: 'Invalid delivery OTP.' });
+    }
+    const updated = await pool.query(
+      'UPDATE orders SET status_step = 3 WHERE id = $1 RETURNING *',
+      [order.id]
+    );
+    io.emit('order_step_updated', updated.rows[0]);
+    res.json({ success: true, order: updated.rows[0] });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 

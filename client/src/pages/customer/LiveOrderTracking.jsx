@@ -24,7 +24,6 @@ const FALLBACK_ORDER = {
   otp: '4829',
 };
 
-// Normalize both PostgreSQL snake_case rows and camelCase localStorage objects
 const normalizeOrder = (raw) => {
   if (!raw) return null;
   return {
@@ -68,15 +67,18 @@ export default function LiveOrderTracking() {
 
     loadLatestOrder();
 
-    // Real-time Socket.io listener when Rider verifies OTP or updates step
     const handleStepUpdated = (updatedRow) => {
       const normalized = normalizeOrder(updatedRow);
       if (!normalized) return;
 
       setOrder((prev) => {
         if (prev.orderCode === normalized.orderCode || !prev.orderCode) {
-          localStorage.setItem('fd_active_order', JSON.stringify(normalized));
-          return normalized;
+          const merged = {
+            ...normalized,
+            otp: normalized.otp || prev.otp,
+          };
+          localStorage.setItem('fd_active_order', JSON.stringify(merged));
+          return merged;
         }
         return prev;
       });
@@ -139,7 +141,6 @@ export default function LiveOrderTracking() {
       {/* Interactive Multan Route Visual Card */}
       <div className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-2xs">
         <div className="relative h-48 bg-emerald-950/90 p-5 flex flex-col justify-between text-white overflow-hidden">
-          {/* Decorative Route SVG */}
           <svg
             className="absolute inset-0 w-full h-full opacity-35"
             viewBox="0 0 400 180"

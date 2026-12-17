@@ -1,5 +1,5 @@
 // client/src/pages/customer/BasketCheckout.jsx
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Zap,
@@ -25,8 +25,11 @@ const PAYMENT_METHODS = [
   { id: 'cod', label: 'Cash on Delivery (COD)', prefix: 'COD', icon: Banknote },
 ];
 
+const getVendorKey = (fruit) =>
+  String(fruit.vendorShopId || fruit.vendorName || fruit.farmOrigin || 'default-vendor');
+
 export default function BasketCheckout() {
-  const { cartItems, updateWeight, removeFromCart, clearCart, matrix } = useCart();
+  const { cartItems, updateWeight, removeFromCart, clearCart, selectedVendors } = useCart();
   const { currentUser } = useAuth();
   const navigate = useNavigate();
 
@@ -38,11 +41,40 @@ export default function BasketCheckout() {
   const [walletAccount, setWalletAccount] = useState(currentUser?.phone || '0301-2470475');
   const [placingOrder, setPlacingOrder] = useState(false);
 
-  const deliveryFee = cartItems.length > 0 ? 80 : 0;
-  const grandTotal = matrix.totalPkr + deliveryFee;
+  const checkoutItems = useMemo(() => {
+    if (selectedVendors.length === 0) return cartItems;
+    return cartItems.filter(({ fruit }) => selectedVendors.includes(getVendorKey(fruit)));
+  }, [cartItems, selectedVendors]);
+
+  const activeMatrix = useMemo(() => {
+    const base = checkoutItems.reduce(
+      (acc, { fruit, weightKg }) => {
+        const factor = weightKg * 10;
+        acc.totalPkr += Math.round(fruit.pricePerKg * weightKg);
+        acc.totalKcal += Math.round(fruit.energyKcal * factor);
+        acc.totalSugarsG += Number((fruit.naturalFructoseG * factor).toFixed(1));
+        acc.vitCQuotaPercent += Math.round(fruit.vitaminCDvPercent * (weightKg * 0.8));
+        acc.hydrationMl += Math.round((fruit.hydrationMlPerKg || 800) * weightKg * 0.18);
+        return acc;
+      },
+      { totalPkr: 0, totalKcal: 0, totalSugarsG: 0, vitCQuotaPercent: 0, hydrationMl: 0 }
+    );
+    const liveScore =
+      checkoutItems.length === 0
+        ? 0
+        : Math.min(99, Math.max(78, Math.round(90 + checkoutItems.length * 1.5)));
+    return {
+      ...base,
+      totalSugarsG: Math.round(base.totalSugarsG),
+      liveScore,
+    };
+  }, [checkoutItems]);
+
+  const deliveryFee = checkoutItems.length > 0 ? 80 : 0;
+  const grandTotal = activeMatrix.totalPkr + deliveryFee;
 
   const handlePlaceOrder = async () => {
-    if (cartItems.length === 0 || placingOrder) return;
+    if (checkoutItems.length === 0 || placingOrder) return;
     setPlacingOrder(true);
 
     const methodObj = PAYMENT_METHODS.find((m) => m.id === paymentMethod);
@@ -55,29 +87,37 @@ export default function BasketCheckout() {
       customerName: currentUser?.fullName || 'Bilal Siddiqui',
       deliveryAddress: address,
       deliverySlot,
-      items: cartItems,
+      items: checkoutItems,
       totalPkr: grandTotal,
-      matrix,
+      matrix: activeMatrix,
       payment: {
         method: methodObj.label,
         methodId: paymentMethod,
         transactionRef: txRef,
         status: paymentMethod === 'cod' ? 'Pay on Arrival' : 'Paid & Verified',
       },
-      statusStep: 2, // 0: Confirmed, 1: Quality Inspected, 2: Out for Delivery (6°C), 3: Delivered
+      statusStep: 2,
       otp: generatedOtp,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
+    let savedOrder = newOrder;
     try {
-      await api.post('/orders', newOrder);
+      const res = await api.post('/orders', newOrder);
+      if (res.data) {
+        savedOrder = {
+          ...newOrder,
+          otp: String(res.data.otp || newOrder.otp),
+          orderCode: res.data.order_code || newOrder.orderCode,
+        };
+      }
     } catch (err) {
       console.error('Failed to save order to Supabase:', err.message);
     }
 
-    localStorage.setItem('fd_active_order', JSON.stringify(newOrder));
+    localStorage.setItem('fd_active_order', JSON.stringify(savedOrder));
     const existingOrders = JSON.parse(localStorage.getItem('fd_all_orders') || '[]');
-    localStorage.setItem('fd_all_orders', JSON.stringify([newOrder, ...existingOrders]));
+    localStorage.setItem('fd_all_orders', JSON.stringify([savedOrder, ...existingOrders]));
 
     setPlacingOrder(false);
     clearCart();
@@ -120,9 +160,13 @@ export default function BasketCheckout() {
         </div>
 
         {/* Cart Items List */}
-        {cartItems.length === 0 ? (
+        {checkoutItems.length === 0 ? (
           <div className="py-8 text-center space-y-3">
-            <p className="text-sm font-semibold text-slate-500">Your harvest basket is empty.</p>
+            <p className="text-sm font-semibold text-slate-500">
+              {cartItems.length > 0
+                ? 'No basket items match your currently selected vendors.'
+                : 'Your harvest basket is empty.'}
+            </p>
             <button
               onClick={() => navigate('/customer/home')}
               className="px-4 py-2 rounded-xl bg-[#065F46] text-white text-xs font-bold cursor-pointer"
@@ -132,7 +176,7 @@ export default function BasketCheckout() {
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {cartItems.map(({ fruit, weightKg }) => (
+            {checkoutItems.map(({ fruit, weightKg }) => (
               <div key={fruit.id} className="py-3.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <img
@@ -187,7 +231,7 @@ export default function BasketCheckout() {
       </div>
 
       {/* Dark-Green AI Nutrition Basket Matrix */}
-      {cartItems.length > 0 && (
+      {checkoutItems.length > 0 && (
         <div className="rounded-3xl bg-[#065F46] text-white p-5 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -197,35 +241,35 @@ export default function BasketCheckout() {
               </span>
             </div>
             <span className="px-3 py-1 rounded-full bg-white/15 text-xs font-extrabold text-emerald-200">
-              Live Score: {matrix.liveScore}/100
+              Live Score: {activeMatrix.liveScore}/100
             </span>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3 rounded-2xl bg-white/10">
               <div className="text-[11px] text-emerald-200">Total Energy</div>
-              <div className="text-lg font-extrabold mt-0.5">{matrix.totalKcal} kcal</div>
+              <div className="text-lg font-extrabold mt-0.5">{activeMatrix.totalKcal} kcal</div>
             </div>
             <div className="p-3 rounded-2xl bg-white/10">
               <div className="text-[11px] text-emerald-200">Natural Sugars</div>
-              <div className="text-lg font-extrabold mt-0.5">{matrix.totalSugarsG} g</div>
+              <div className="text-lg font-extrabold mt-0.5">{activeMatrix.totalSugarsG} g</div>
             </div>
             <div className="p-3 rounded-2xl bg-white/10">
               <div className="text-[11px] text-emerald-200">Vit-C Quota</div>
               <div className="text-lg font-extrabold text-amber-300 mt-0.5">
-                {matrix.vitCQuotaPercent}% DV
+                {activeMatrix.vitCQuotaPercent}% DV
               </div>
             </div>
             <div className="p-3 rounded-2xl bg-white/10">
               <div className="text-[11px] text-emerald-200">Hydration Index</div>
-              <div className="text-lg font-extrabold mt-0.5">{matrix.hydrationMl} ml</div>
+              <div className="text-lg font-extrabold mt-0.5">{activeMatrix.hydrationMl} ml</div>
             </div>
           </div>
         </div>
       )}
 
       {/* Payment Method Selector & Final Checkout */}
-      {cartItems.length > 0 && (
+      {checkoutItems.length > 0 && (
         <div className="bg-white rounded-3xl border border-slate-200/80 p-5 space-y-4">
           <h2 className="text-sm font-extrabold text-slate-900">Select Payment Method</h2>
 
@@ -244,7 +288,9 @@ export default function BasketCheckout() {
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <Icon className={`w-5 h-5 ${active ? 'text-[#065F46]' : 'text-slate-400'}`} />
+                  <Icon
+                    className={`w-5 h-5 ${active ? 'text-[#065F46]' : 'text-slate-400'}`}
+                  />
                   <span className="text-xs font-bold text-slate-800">{method.label}</span>
                 </button>
               );
@@ -269,7 +315,7 @@ export default function BasketCheckout() {
           <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs">
             <div className="flex justify-between text-slate-500">
               <span>Harvest Subtotal</span>
-              <span className="font-semibold text-slate-800">PKR {matrix.totalPkr}</span>
+              <span className="font-semibold text-slate-800">PKR {activeMatrix.totalPkr}</span>
             </div>
             <div className="flex justify-between text-slate-500">
               <span>6°C Cold-Chain Express Delivery</span>

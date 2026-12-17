@@ -6,12 +6,12 @@ import { INITIAL_FRUITS } from '../data/mockData';
 const CartContext = createContext();
 
 export const CartProvider = ({ children }) => {
-  // Default pre-filled items matching your Screenshot 4 so you can test immediately
   const [cartItems, setCartItems] = useState([
-    { fruit: INITIAL_FRUITS[0], weightKg: 2.0 }, // Sindhri Mangoes 2.0 kg
-    { fruit: INITIAL_FRUITS[1], weightKg: 1.5 }, // Blood Red Oranges 1.5 kg
-    { fruit: INITIAL_FRUITS[2], weightKg: 1.0 }, // Multan Farm Guavas 1.0 kg
+    { fruit: INITIAL_FRUITS[0], weightKg: 2.0 },
+    { fruit: INITIAL_FRUITS[1], weightKg: 1.5 },
+    { fruit: INITIAL_FRUITS[2], weightKg: 1.0 },
   ]);
+  const [selectedVendors, setSelectedVendors] = useState([]);
 
   const addToCart = (fruit, weightKg = 1.0) => {
     setCartItems((prev) => {
@@ -45,15 +45,13 @@ export const CartProvider = ({ children }) => {
 
   const clearCart = () => setCartItems([]);
 
-  // Replace entire basket (Used by AI Health Companion)
   const setCustomBasket = (itemsArray) => {
     setCartItems(itemsArray);
   };
 
-  // Real-time AI Nutrition Basket Matrix Calculations (per 100g -> * 10 per kg)
   const matrix = cartItems.reduce(
     (acc, { fruit, weightKg }) => {
-      const factor = weightKg * 10; // 1 kg = 1000g = 10 x 100g
+      const factor = weightKg * 10;
       acc.totalPkr += Math.round(fruit.pricePerKg * weightKg);
       acc.totalKcal += Math.round(fruit.energyKcal * factor);
       acc.totalSugarsG += Number((fruit.naturalFructoseG * factor).toFixed(1));
@@ -64,7 +62,6 @@ export const CartProvider = ({ children }) => {
     { totalPkr: 0, totalKcal: 0, totalSugarsG: 0, vitCQuotaPercent: 0, hydrationMl: 0 }
   );
 
-  // Dynamic AI Health Score (out of 100)
   const liveScore =
     cartItems.length === 0
       ? 0
@@ -79,6 +76,8 @@ export const CartProvider = ({ children }) => {
         removeFromCart,
         clearCart,
         setCustomBasket,
+        selectedVendors,
+        setSelectedVendors,
         matrix: {
           ...matrix,
           totalSugarsG: Math.round(matrix.totalSugarsG),
